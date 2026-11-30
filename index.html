@@ -607,6 +607,8 @@
                 </div>
             </div>
 
+            <div id="periodDueNote" class="hidden rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-sm px-4 py-3"></div>
+
             <!-- KPI METRICS SUMMARY CARDS -->
             <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
                 <div class="card p-5 border-r-4 border-r-slate-800 cursor-pointer" onclick="filterByStatus('ALL')" title="عرض كل المؤشرات">
@@ -1399,7 +1401,7 @@ const STORAGE = { targetYears: "ASEER_TARGET_YEARS_V5", view: "ASEER_DASH_VIEW_V
 const LEGACY_STORAGE = { records: "ASEER_KPI_RECORDS_V4", audit: "ASEER_KPI_AUDIT_V4" };
 
 // Shown on the login screen so users can confirm the browser loaded the latest version.
-const APP_VERSION = "الإصدار 4.30 — 2026-11-30";
+const APP_VERSION = "الإصدار 4.31 — 2026-11-30";
 const SECTIONS = ["dashboard", "data", "dataMgmt", "kpis", "targets", "quality", "users", "audit"];
 
 const defaultUsers = [
@@ -3594,6 +3596,7 @@ function renderDashboard(){
     document.getElementById("summaryRed").textContent = results.filter(r=>r.status.key==="red").length;
     document.getElementById("summaryAchievement").textContent = avgAch == null ? "—" : avgAch.toFixed(1) + "%";
 
+    renderPeriodDueNote(year, q);
     renderExecInsights(results, year, q);
     renderKeyKpis(year, q);
     renderBackupReminder();
@@ -4144,10 +4147,15 @@ function populatePeriodOptions(typeChanged){
     let key = type === "quarter" ? "Q" + Math.ceil(Number(latest.slice(5, 7)) / 3)
         : type === "month" ? "M" + Number(latest.slice(5, 7))
         : type === "week" ? "W" + weekStart(latest) : "ALL";
-    // Prefer the latest complete period: a week or month that has only just started is mostly empty.
-    if(key !== "ALL" && periodEnd(year, key) >= formatDateInput(new Date())){
-        const [py, pk] = prevPeriod(year, key);
-        if(py === year && records.some(r => Number(r.year) === py && inPeriod(r, pk))) key = pk;
+    // Prefer the latest complete period: a week or month that has only just started is mostly empty, and a month or
+    // quarter is only counted once it is due (periodDue), so step back to the latest due period that has readings.
+    const today = formatDateInput(new Date());
+    const open = k => periodEnd(year, k) >= today || !periodDue(year, k);
+    for(let k = key, i = 0; key !== "ALL" && open(key) && i < 60; i++){
+        const [py, pk] = prevPeriod(year, k);
+        if(py !== year) break;
+        k = pk;
+        if(!open(k) && records.some(r => Number(r.year) === py && inPeriod(r, k))){ key = k; break; }
     }
     if(opts.some(o => o[0] === key)) sel.value = key;
 }
@@ -4158,6 +4166,18 @@ function periodEnd(year, q){
     if(q[0] === "M") return formatDateInput(new Date(year, Number(q.slice(1)), 0));
     if(q[0] === "Q") return formatDateInput(quarterBounds(year, q)[1]);
     return `${year}-12-31`;
+}
+
+// A month or quarter that is not due yet shows «لم يتم الإدخال بعد» for every KPI; say why and when it will show (v4.31).
+function renderPeriodDueNote(year, q){
+    const box = document.getElementById("periodDueNote");
+    if(!box) return;
+    const m = /^([QM])(\d+)$/.exec(q || "");
+    if(!m || periodDue(year, q)){ box.classList.add("hidden"); return; }
+    const n = Number(m[1] === "Q" ? Number(m[2]) * 3 : m[2]);
+    const due = n === 12 ? `31 ديسمبر ${year}` : `1 ${MONTH_NAMES[n]} ${year}`;
+    box.innerHTML = `<b>${escapeHtml(periodName(q))} ${year} لم يكتمل بعد،</b> لذلك تظهر مؤشراته «${NOT_ENTERED}». تُحتسب قراءاته ابتداءً من ${due}. لعرض آخر فترة مكتملة اختر الفترة السابقة.`;
+    box.classList.remove("hidden");
 }
 
 function renderExecInsights(results, year, q){
